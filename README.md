@@ -128,6 +128,83 @@ echo "LC_ALL=en_US.UTF-8" | sudo tee -a /etc/default/locale
 ```
 You must reboot to see the change.
 
+## Cameras
+
+The setup for available cameras is built into the smart_sentry.py file and is described there. For example:
+```py
+# --- CAMERA DEFINITIONS ---
+# 1. Linksys (HTTP Snapshot Mode)
+CAM1_CONFIG = {
+    "name": "FrontDoor",
+    "type": "http",
+    "url": "http://192.168.1.112/img/snapshot.cgi",
+    "motion_threshold": 800,
+    "alpha": 0.2,
+
+    # Use ['motion'] for simple motion detection (No AI).
+    # Use ['person', 'dog'] to run AI and only alert on those objects.
+    "alarm_class": ['person'],
+    # Active from (24h format HH;mm)
+    "start_time": "00:00",
+    "end_time": "23:59",
+
+    # ROI: Region of Interest (x, y, width, height)
+    # The AI will ONLY process this box. 
+    "roi": None # Full frame
+}
+
+# 2. Tapo C120 (RTSP Stream 2 Mode)
+CAM2_CONFIG = {
+    "name": "Chickens",
+    "type": "rtsp",
+    "url": "rtsp://username:password@192.168.1.102:554/stream2",
+    "motion_threshold": 1200, 
+    "alpha": 0.3,
+    
+    "alarm_class": ['motion'], # Just look for movement (e.g. at night)
+    
+    "start_time": "sunset-00:30", # Only active at night
+    "end_time": "sunrise+00:30",   # Crosses midnight correctly
+    # Region of Interest (x, y, width, height)
+    # Example: (100, 100, 300, 200) to ignore trees at edges.
+    # Set to None for full frame.
+    "roi": (110, 120, 500, 220)  
+}
+```
+
+## MQTT Topic Routing
+
+The mqtt_router.cpp file takes in topics, filters them, and puts out topics as configured. 
+The configuration file is a simple .ini file, and the format is fully described at the start of the .cpp file.
+For example: 
+```ini
+# Global MQTT broker settings
+[doorbell]
+in_topic = camera/FrontDoor/person
+cooldown = 5
+out      = alert/DoorBell
+
+[radiation]
+in_topic     = sensors/radiation/cpm
+op           = outside_range
+min          = 1
+max          = 70
+#edge_trigger = true
+cooldown     = 600
+out          = alert/alert
+out          = alert/TTS | "radiation"
+```
+
+## Audio Alerts
+
+Instead of sending alerts to a cell phone (which may not be charged, on, or with all the people in the house, 
+alerts go to an audio device made from a small BLE speaker and an ESP32 WROOM. It provides sounds related to the
+alerts. For example: A person at the front door plays a doorbell (see the MQTT Topic Router above). 
+A few sound effects are supported, including a cricket which plays randomly as an indicator of operation and
+temperature; just like real crickets. It also supports eSpeak Next Gen TTS for voice alerts. 
+
+See [Remote Alert](https://github.com/JamesNewton/remote-alert)
+
 ## Other settings
 
 In the task bar "panel", you can add a temperature monitoring "applet" but it will always show 100'C, which is a BS reading from a sensor that doesn't exist. You can uncheck the "automatic sensor location" and put `/sys/class/thermal/thermal_zone1/` in the Sensor field to get JUST the CPU, and the same but ...zone2 for the GPU. 
