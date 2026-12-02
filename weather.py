@@ -107,7 +107,7 @@ def main() -> None:
         if not address:
             raise ValueError("Neither lat/lon nor address is set in config.")
         state["lat"], state["lon"] = geocode_address(address)
-        logging.log("lat/lon found:", state["lat"],state["lon"])
+        logging.info("lat/lon found:", state["lat"],state["lon"])
 
     # Step 2: Query NWS active alerts for the point
     url = f"https://api.weather.gov/alerts/active?point={state['lat']},{state['lon']}"
@@ -133,6 +133,7 @@ def main() -> None:
         props = feature.get("properties", {})
         alert_id = props.get("id")
         if not alert_id:
+            logging.debug("No id found")
             continue
         active_ids.add(alert_id)
 
@@ -147,7 +148,10 @@ def main() -> None:
                 "expires": props.get("expires"),
             })
             mqtt_publish(topic, payload)
-            logging.log("pub %s %s", topic, payload)
+            logging.info("pub %s %s", topic, payload)
+
+            if props.get("severity") in ["Extreme", "Severe"]:
+                mqtt_publish("alert/tts", props.get("headline"))
 
     # Prune expired alert IDs so the file stays small
     state["seen_ids"] = list(active_ids)
