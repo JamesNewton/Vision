@@ -107,9 +107,9 @@ def publish_mqtt(metrics, alerts):
     publish_mqtt_raw(status_topic, json.dumps(metrics))
 
     # 2. Publish alert/<name> only if something is unhealthy
-    if alerts:
-        alert_topic = f"alert/{DEVICE_NAME}"
-        publish_mqtt_raw(alert_topic, json.dumps(alerts))
+    for alert_key, alert_msg in alerts.items():
+        alert_topic = f"alert/{DEVICE_NAME}/{alert_key}"
+        publish_mqtt_raw(alert_topic, alert_msg)
 
 def format_console(m, alerts):
     svc_str = "SERVICES: ALL OK" if not m["failed_services"] else f"FAILED: [{', '.join(m['failed_services'])}]"
