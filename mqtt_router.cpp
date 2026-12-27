@@ -35,6 +35,7 @@
  *   cooldown     = <seconds>         # Optional; min seconds between fires (default: 0)
  *   edge_trigger = true|false        # Optional; fire only on state change (default: false)
  *   out          = <topic> | <payload>  # Repeatable; omit '| <payload>' for empty payload
+ *                                     #payload supports %d and %s insertion of the in_topic payload
  */
 
 #include <mosquitto.h>
@@ -47,6 +48,8 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cctype>
+#include <cstdio>
 
 namespace {
 
@@ -66,6 +69,63 @@ std::string trim(const std::string& s) {
     if (start == std::string::npos) return "";
     const auto end = s.find_last_not_of(" \t\r\n");
     return s.substr(start, end - start + 1);
+}
+
+bool parse_double(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    out = std::strtod(s.c_str(), &end);
+    return end != s.c_str() && trim(end).empty();
+}
+
+std::string format_payload(const std::string& tmpl, const std::string& payload) {
+    std::string out;
+    out.reserve(tmpl.size() + payload.size());
+
+    for (size_t i = 0; i < tmpl.size(); ++i) {
+        if (tmpl[i] != '%' || i + 1 >= tmpl.size()) {
+            out.push_back(tmpl[i]);
+            continue;
+        }
+
+        if (tmpl[i + 1] == '%') {
+            out.push_back('%');
+            ++i;
+        } else if (tmpl[i + 1] == 's') {
+            out += payload;
+            ++i;
+        } else if (tmpl[i + 1] == 'd') {
+            double num = 0.0;
+            if (parse_double(payload, num)) {
+                out += std::to_string(static_cast<long long>(num));
+            } else {
+                out += payload;  // fallback if payload isn't numeric
+            }
+            ++i;
+        } else {
+            // Support %f and %.Nf (e.g., %.1f, %.2f)
+            size_t j = i + 1;
+            if (tmpl[j] == '.') {
+                ++j;
+                while (j < tmpl.size() && std::isdigit(static_cast<unsigned char>(tmpl[j]))) ++j;
+            }
+            if (j < tmpl.size() && tmpl[j] == 'f') {
+                double num = 0.0;
+                if (parse_double(payload, num)) {
+                    char buf[64];
+                    std::string fmt = tmpl.substr(i, j - i + 1);
+                    std::snprintf(buf, sizeof(buf), fmt.c_str(), num);
+                    out += buf;
+                } else {
+                    out += payload;
+                }
+                i = j;
+            } else {
+                out.push_back(tmpl[i]);  // leave unrecognized '%' literal
+            }
+        }
+    }
+    return out;
 }
 
 enum class Op { Any, Equals, Contains, OutsideRange, InRange, Gt, Lt };
@@ -97,13 +157,6 @@ struct Config {
     int port = 1883;
     std::vector<Rule> rules;
 };
-
-bool parse_double(const std::string& s, double& out) {
-    if (s.empty()) return false;
-    char* end = nullptr;
-    out = std::strtod(s.c_str(), &end);
-    return end != s.c_str() && trim(end).empty();
-}
 
 bool load_config(const std::string& path, Config& cfg) {
     std::ifstream file(path);
@@ -269,14 +322,16 @@ void on_message(struct mosquitto* mosq, void* userdata, const struct mosquitto_m
         rule.has_fired = true;
 
         std::cout << "[fire] Rule '" << rule.id << "' triggered by " << topic << "\n";
-        for (const auto& out : rule.outputs) {
-            mosquitto_publish(
-                mosq, nullptr, out.topic.c_str(),
-                static_cast<int>(out.payload.size()),
-                out.payload.empty() ? nullptr : out.payload.data(),
-                0, false
-            );
-        }
+
+	for (const auto& out : rule.outputs) {
+	    const std::string formatted = format_payload(out.payload, payload);
+	    mosquitto_publish(
+	        mosq, nullptr, out.topic.c_str(),
+	        static_cast<int>(formatted.size()),
+	        formatted.empty() ? nullptr : formatted.data(),
+	        0, false
+	    );
+	}
     }
 }
 
